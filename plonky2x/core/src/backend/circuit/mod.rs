@@ -11,7 +11,9 @@ use core::fmt::Debug;
 use plonky2::plonk::config::{AlgebraicHasher, GenericConfig};
 
 pub use self::build::CircuitBuild;
-pub use self::config::{DefaultParameters, Groth16WrapperParameters, PlonkParameters};
+pub use self::config::{
+    DefaultParameters, Groth16Bls12381WrapperParameters, Groth16WrapperParameters, PlonkParameters,
+};
 pub use self::input::PublicInput;
 pub use self::mock::MockCircuitBuild;
 pub use self::output::PublicOutput;
