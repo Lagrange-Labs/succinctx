@@ -82,7 +82,9 @@ fn mat_mul<F: Field>(a: &Matrix<F>, b: &Matrix<F>) -> Matrix<F> {
 }
 
 fn transpose<F: Field>(a: &Matrix<F>) -> Matrix<F> {
-    (0..a.len()).map(|j| a.iter().map(|row| row[j]).collect()).collect()
+    (0..a.len())
+        .map(|j| a.iter().map(|row| row[j]).collect())
+        .collect()
 }
 
 /// Gauss-Jordan inversion; panics on a singular matrix.
@@ -132,7 +134,14 @@ impl Grain {
     /// `field`: 1 = prime field; `sbox`: 0 = x^alpha.
     fn new(field: u64, sbox: u64, n: u64, t: u64, r_f: u64, r_p: u64) -> Self {
         let mut bits = Vec::with_capacity(80);
-        for (value, width) in [(field, 2), (sbox, 4), (n, 12), (t, 12), (r_f, 10), (r_p, 10)] {
+        for (value, width) in [
+            (field, 2),
+            (sbox, 4),
+            (n, 12),
+            (t, 12),
+            (r_f, 10),
+            (r_p, 10),
+        ] {
             bits.extend((0..width).rev().map(|i| (value >> i) & 1 == 1));
         }
         bits.extend([true; 30]);
@@ -162,7 +171,12 @@ impl Grain {
     /// `n` bits, most significant first.
     fn bits(&mut self, n: usize) -> BigUint {
         (0..n).fold(BigUint::zero(), |acc, _| {
-            (acc << 1u32) + if self.bit() { BigUint::one() } else { BigUint::zero() }
+            (acc << 1u32)
+                + if self.bit() {
+                    BigUint::one()
+                } else {
+                    BigUint::zero()
+                }
         })
     }
 }
@@ -213,11 +227,20 @@ fn generate_params<F: PrimeField>(r_f: usize, r_p: usize) -> Params<F> {
         }
         break sums
             .iter()
-            .map(|row| row.iter().map(|s| from_big::<F>(s).invert().unwrap()).collect())
+            .map(|row| {
+                row.iter()
+                    .map(|s| from_big::<F>(s).invert().unwrap())
+                    .collect()
+            })
             .collect::<Matrix<F>>();
     };
 
-    Params { r_f, r_p, round_constants, mds }
+    Params {
+        r_f,
+        r_p,
+        round_constants,
+        mds,
+    }
 }
 
 /// The textbook permutation: every round adds constants, applies the S-box (full rounds: all
@@ -244,14 +267,26 @@ fn reference_permutation<F: Field>(params: &Params<F>, state: &mut [F]) {
 
 fn log2_binomial(n: u64, k: u64) -> f64 {
     let k = k.min(n - k);
-    (1..=k).map(|i| ((n - k + i) as f64 / i as f64).log2()).sum()
+    (1..=k)
+        .map(|i| ((n - k + i) as f64 / i as f64).log2())
+        .sum()
 }
 
 fn round_numbers_secure(log2_p: f64, n: u64, t: u64, r_f: u64, r_p: u64) -> bool {
-    let (t_f, r_f_f, r_p_f, alpha, m) = (t as f64, r_f as f64, r_p as f64, ALPHA as f64, SECURITY_BITS);
+    let (t_f, r_f_f, r_p_f, alpha, m) = (
+        t as f64,
+        r_f as f64,
+        r_p as f64,
+        ALPHA as f64,
+        SECURITY_BITS,
+    );
     let log_alpha = |x: f64| x.ln() / alpha.ln();
 
-    let r_f_1 = if m <= (log2_p - (alpha - 1.0) / 2.0).floor() * (t_f + 1.0) { 6.0 } else { 10.0 };
+    let r_f_1 = if m <= (log2_p - (alpha - 1.0) / 2.0).floor() * (t_f + 1.0) {
+        6.0
+    } else {
+        10.0
+    };
     let r_f_2 = 1.0 + (log_alpha(2.0) * m.min(n as f64)).ceil() + log_alpha(t_f).ceil() - r_p_f;
     let r_f_3 = log_alpha(2.0) * m.min(log2_p) - r_p_f;
     let r_f_4 = t_f - 1.0 + log_alpha(2.0) * (m / (t_f + 1.0)).min(log2_p / 2.0) - r_p_f;
@@ -325,7 +360,13 @@ fn optimize<F: Field>(params: &Params<F>) -> Optimized<F> {
     let m_inv = inverse(&params.mds);
 
     let mut k: Vec<Vec<F>> = (0..rounds)
-        .map(|r| if r + 1 < rounds { mat_vec(&m_inv, &rc[r + 1]) } else { vec![F::ZERO; t] })
+        .map(|r| {
+            if r + 1 < rounds {
+                mat_vec(&m_inv, &rc[r + 1])
+            } else {
+                vec![F::ZERO; t]
+            }
+        })
         .collect();
     for r in (half..half + r_p).rev() {
         let mut tail = k[r].clone();
@@ -344,7 +385,10 @@ fn optimize<F: Field>(params: &Params<F>) -> Optimized<F> {
         let a_hat: Matrix<F> = a[1..].iter().map(|row| row[1..].to_vec()).collect();
         let a10: Vec<F> = a[1..].iter().map(|row| row[0]).collect();
         let row_tail = mat_vec(&inverse(&transpose(&a_hat)), &a[0][1..]);
-        sparse[r - half] = std::iter::once(a[0][0]).chain(row_tail).chain(a10).collect();
+        sparse[r - half] = std::iter::once(a[0][0])
+            .chain(row_tail)
+            .chain(a10)
+            .collect();
 
         let m_prime: Matrix<F> = (0..t)
             .map(|i| {
@@ -427,28 +471,62 @@ fn optimized_permutation<F: Field>(o: &Optimized<F>, r_f: usize, r_p: usize, sta
 fn emit_rust<F: PrimeField>(o: &Optimized<F>, field_path: &str, header: &str) -> String {
     let mut out = String::new();
     writeln!(out, "{header}").unwrap();
-    writeln!(out, "use ff::{{Field, PrimeField}};\nuse lazy_static::lazy_static;\n").unwrap();
+    writeln!(
+        out,
+        "use ff::{{Field, PrimeField}};\nuse lazy_static::lazy_static;\n"
+    )
+    .unwrap();
     writeln!(out, "use {field_path};\n").unwrap();
     writeln!(out, "lazy_static! {{").unwrap();
-    writeln!(out, "    pub static ref C_CONSTANTS: Vec<Fr> = load_c_constants();").unwrap();
-    writeln!(out, "    pub static ref S_CONSTANTS: Vec<Fr> = load_s_constants();").unwrap();
-    writeln!(out, "    pub static ref M_MATRIX: Vec<Vec<Fr>> = load_m_matrix();").unwrap();
-    writeln!(out, "    pub static ref P_MATRIX: Vec<Vec<Fr>> = load_p_matrix();").unwrap();
+    writeln!(
+        out,
+        "    pub static ref C_CONSTANTS: Vec<Fr> = load_c_constants();"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "    pub static ref S_CONSTANTS: Vec<Fr> = load_s_constants();"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "    pub static ref M_MATRIX: Vec<Vec<Fr>> = load_m_matrix();"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "    pub static ref P_MATRIX: Vec<Vec<Fr>> = load_p_matrix();"
+    )
+    .unwrap();
     writeln!(out, "}}\n").unwrap();
     for (name, values) in [("c", &o.c), ("s", &o.s)] {
         writeln!(out, "fn load_{name}_constants() -> Vec<Fr> {{").unwrap();
         writeln!(out, "    let mut v = vec![Fr::ZERO; {}];", values.len()).unwrap();
         for (i, x) in values.iter().enumerate() {
-            writeln!(out, "    v[{i}] = Fr::from_str_vartime(\"{}\").unwrap();", to_big(x)).unwrap();
+            writeln!(
+                out,
+                "    v[{i}] = Fr::from_str_vartime(\"{}\").unwrap();",
+                to_big(x)
+            )
+            .unwrap();
         }
         writeln!(out, "    v\n}}\n").unwrap();
     }
     for (name, matrix) in [("m", &o.m), ("p", &o.p)] {
         writeln!(out, "fn load_{name}_matrix() -> Vec<Vec<Fr>> {{").unwrap();
-        writeln!(out, "    let mut v = vec![vec![Fr::ZERO; {WIDTH}]; {WIDTH}];").unwrap();
+        writeln!(
+            out,
+            "    let mut v = vec![vec![Fr::ZERO; {WIDTH}]; {WIDTH}];"
+        )
+        .unwrap();
         for (i, row) in matrix.iter().enumerate() {
             for (j, x) in row.iter().enumerate() {
-                writeln!(out, "    v[{i}][{j}] = Fr::from_str_vartime(\"{}\").unwrap();", to_big(x)).unwrap();
+                writeln!(
+                    out,
+                    "    v[{i}][{j}] = Fr::from_str_vartime(\"{}\").unwrap();",
+                    to_big(x)
+                )
+                .unwrap();
             }
         }
         writeln!(out, "    v\n}}\n").unwrap();
@@ -466,23 +544,47 @@ fn emit_go<F: PrimeField>(o: &Optimized<F>, prefix: &str, header: &str) -> Strin
     writeln!(out, "var {prefix}MMatrix [][]*big.Int").unwrap();
     writeln!(out, "var {prefix}PMatrix [][]*big.Int\n").unwrap();
     writeln!(out, "func init() {{").unwrap();
-    writeln!(out, "\t{prefix}CConstants = make([]*big.Int, {})", o.c.len()).unwrap();
-    writeln!(out, "\t{prefix}SConstants = make([]*big.Int, {})", o.s.len()).unwrap();
+    writeln!(
+        out,
+        "\t{prefix}CConstants = make([]*big.Int, {})",
+        o.c.len()
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "\t{prefix}SConstants = make([]*big.Int, {})",
+        o.s.len()
+    )
+    .unwrap();
     writeln!(out, "\t{prefix}MMatrix = make([][]*big.Int, {WIDTH})").unwrap();
     writeln!(out, "\t{prefix}PMatrix = make([][]*big.Int, {WIDTH})").unwrap();
     writeln!(out, "\tfor i := 0; i < {WIDTH}; i++ {{").unwrap();
     writeln!(out, "\t\t{prefix}MMatrix[i] = make([]*big.Int, {WIDTH})").unwrap();
-    writeln!(out, "\t\t{prefix}PMatrix[i] = make([]*big.Int, {WIDTH})\n\t}}\n").unwrap();
+    writeln!(
+        out,
+        "\t\t{prefix}PMatrix[i] = make([]*big.Int, {WIDTH})\n\t}}\n"
+    )
+    .unwrap();
     for (name, values) in [("CConstants", &o.c), ("SConstants", &o.s)] {
         for (i, x) in values.iter().enumerate() {
-            writeln!(out, "\t{prefix}{name}[{i}], _ = new(big.Int).SetString(\"{}\", 10)", to_big(x)).unwrap();
+            writeln!(
+                out,
+                "\t{prefix}{name}[{i}], _ = new(big.Int).SetString(\"{}\", 10)",
+                to_big(x)
+            )
+            .unwrap();
         }
         out.push('\n');
     }
     for (name, matrix) in [("MMatrix", &o.m), ("PMatrix", &o.p)] {
         for (i, row) in matrix.iter().enumerate() {
             for (j, x) in row.iter().enumerate() {
-                writeln!(out, "\t{prefix}{name}[{i}][{j}], _ = new(big.Int).SetString(\"{}\", 10)", to_big(x)).unwrap();
+                writeln!(
+                    out,
+                    "\t{prefix}{name}[{i}][{j}], _ = new(big.Int).SetString(\"{}\", 10)",
+                    to_big(x)
+                )
+                .unwrap();
             }
         }
         out.push('\n');
@@ -532,7 +634,12 @@ fn assert_optimized_matches_reference<F: PrimeField>(params: &Params<F>, o: &Opt
         reference_permutation(params, &mut expected);
         let mut actual = input;
         optimized_permutation(o, params.r_f, params.r_p, &mut actual);
-        assert_eq!(expected, actual, "optimized != reference for input {:?}", input.map(|x| to_big(&x)));
+        assert_eq!(
+            expected,
+            actual,
+            "optimized != reference for input {:?}",
+            input.map(|x| to_big(&x))
+        );
     }
 }
 
@@ -572,7 +679,10 @@ fn bn254_reproduces_existing_constants() {
         bn254_permutation(&mut expected);
         let mut actual = input;
         reference_permutation(&params, &mut actual);
-        assert_eq!(expected, actual, "reference Poseidon != shipped BN254 permutation");
+        assert_eq!(
+            expected, actual,
+            "reference Poseidon != shipped BN254 permutation"
+        );
     }
 
     assert_eq!(o.c, *C_CONSTANTS, "C table differs");
@@ -612,7 +722,11 @@ fn bls12_381_params() {
             emit_rust(&o, "crate::backend::wrapper::bls12_381::fr::Fr", &header),
         )
         .unwrap();
-        std::fs::write(dir.join("bls12381_constants.go"), emit_go(&o, "bls12381", &header)).unwrap();
+        std::fs::write(
+            dir.join("bls12381_constants.go"),
+            emit_go(&o, "bls12381", &header),
+        )
+        .unwrap();
         println!("wrote BLS12-381 Poseidon tables to {}", dir.display());
     }
 }
@@ -621,18 +735,35 @@ fn bls12_381_params() {
 /// and the production permutation built on it must equal the textbook Poseidon.
 #[test]
 fn bls12_381_shipped_tables_match_generator() {
-    use crate::backend::wrapper::bls12_381::poseidon::{
-        permutation, FULL_ROUNDS, PARTIAL_ROUNDS,
-    };
+    use crate::backend::wrapper::bls12_381::poseidon::{permutation, FULL_ROUNDS, PARTIAL_ROUNDS};
     use crate::backend::wrapper::bls12_381::poseidon_constants as shipped;
 
-    assert_eq!(round_numbers::<FrBls>(), (FULL_ROUNDS as u64, PARTIAL_ROUNDS as u64));
+    assert_eq!(
+        round_numbers::<FrBls>(),
+        (FULL_ROUNDS as u64, PARTIAL_ROUNDS as u64)
+    );
     let params = generate_params::<FrBls>(FULL_ROUNDS, PARTIAL_ROUNDS);
     let o = optimize(&params);
-    assert_eq!(o.c, *shipped::C_CONSTANTS, "C table differs; regenerate the constants");
-    assert_eq!(o.s, *shipped::S_CONSTANTS, "S table differs; regenerate the constants");
-    assert_eq!(o.m, *shipped::M_MATRIX, "M matrix differs; regenerate the constants");
-    assert_eq!(o.p, *shipped::P_MATRIX, "P matrix differs; regenerate the constants");
+    assert_eq!(
+        o.c,
+        *shipped::C_CONSTANTS,
+        "C table differs; regenerate the constants"
+    );
+    assert_eq!(
+        o.s,
+        *shipped::S_CONSTANTS,
+        "S table differs; regenerate the constants"
+    );
+    assert_eq!(
+        o.m,
+        *shipped::M_MATRIX,
+        "M matrix differs; regenerate the constants"
+    );
+    assert_eq!(
+        o.p,
+        *shipped::P_MATRIX,
+        "P matrix differs; regenerate the constants"
+    );
 
     for input in test_states::<FrBls>() {
         let mut expected = input;
@@ -640,5 +771,45 @@ fn bls12_381_shipped_tables_match_generator() {
         let mut actual = input;
         permutation(&mut actual);
         assert_eq!(expected, actual);
+    }
+}
+
+/// Raw (textbook) parameters as the reference `generate_params_poseidon.sage` prints them:
+/// round constants in generation order and the MDS matrix, as hex. Used to cross-check this
+/// generator against the reference script, which also runs the MDS security checks
+/// (algorithm_1/2/3) and redraws the matrix until they pass: if its final matrix equals
+/// ours, the first candidate (the one used here) passed them.
+fn raw_params_json<F: PrimeField>(params: &Params<F>) -> serde_json::Value {
+    let hex = |x: &F| format!("{:#x}", to_big(x));
+    serde_json::json!({
+        "modulus": format!("{:#x}", modulus::<F>()),
+        "r_f": params.r_f,
+        "r_p": params.r_p,
+        "round_constants": params.round_constants.iter().flatten().map(hex).collect::<Vec<_>>(),
+        "mds": params.mds.iter().map(|row| row.iter().map(hex).collect::<Vec<_>>()).collect::<Vec<_>>(),
+    })
+}
+
+/// With POSEIDON_RAW_PARAMS_OUT_DIR set, writes poseidon_raw_{bn254,bls12_381}.json.
+#[test]
+fn export_raw_params() {
+    let bn254 = raw_params_json(&generate_params::<FrBn>(8, 56));
+    let (r_f, r_p) = round_numbers::<FrBls>();
+    let bls = raw_params_json(&generate_params::<FrBls>(r_f as usize, r_p as usize));
+    assert_eq!(
+        bn254["round_constants"].as_array().unwrap().len(),
+        64 * WIDTH
+    );
+    assert_eq!(
+        bls["round_constants"].as_array().unwrap().len(),
+        (r_f + r_p) as usize * WIDTH
+    );
+
+    if let Ok(dir) = std::env::var("POSEIDON_RAW_PARAMS_OUT_DIR") {
+        for (name, value) in [("bn254", bn254), ("bls12_381", bls)] {
+            let path = std::path::Path::new(&dir).join(format!("poseidon_raw_{name}.json"));
+            std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+            println!("wrote {}", path.display());
+        }
     }
 }
