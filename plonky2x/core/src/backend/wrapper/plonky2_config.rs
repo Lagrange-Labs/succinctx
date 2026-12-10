@@ -96,7 +96,10 @@ pub struct PoseidonWrapperHashOut<F: Field, W: WrapperField> {
 
 impl<F: Field, W: WrapperField> PoseidonWrapperHashOut<F, W> {
     pub fn new(value: W::Fr) -> Self {
-        Self { value, _phantom: PhantomData }
+        Self {
+            value,
+            _phantom: PhantomData,
+        }
     }
 }
 
@@ -157,7 +160,11 @@ impl<'de, F: RichField, W: WrapperField> Deserialize<'de> for PoseidonWrapperHas
             type Value = String;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                write!(formatter, "a string with integer value within {} scalar field", self.0)
+                write!(
+                    formatter,
+                    "a string with integer value within {} scalar field",
+                    self.0
+                )
             }
 
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>

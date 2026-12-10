@@ -299,12 +299,12 @@ impl<L: PlonkParameters<D>, const D: usize> WrappedOutput<L, D> {
 
 #[cfg(test)]
 mod tests {
+    use plonky2::field::goldilocks_field::GoldilocksField;
+
     use super::*;
     use crate::backend::circuit::{
         DefaultParameters, Groth16Bls12381WrapperParameters, Groth16WrapperParameters,
     };
-    use plonky2::field::goldilocks_field::GoldilocksField;
-
     use crate::utils;
 
     #[test]

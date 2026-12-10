@@ -169,7 +169,9 @@ fn generate<W: WrapperField>() -> Vectors {
     // hash_no_pad absorbs RATE * 3 = 9 Goldilocks elements per permutation and only
     // overwrites the state slots it has input for. Lengths around the 3- and
     // 9-element boundaries exercise partial packing and partial absorption.
-    let no_pad_lens = [0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 17, 18, 19, 26, 27, 28, 64];
+    let no_pad_lens = [
+        0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 17, 18, 19, 26, 27, 28, 64,
+    ];
     let hash_no_pad = no_pad_lens
         .iter()
         .map(|&len| {
@@ -236,9 +238,14 @@ fn export(name: &str, vectors: &Vectors) {
             let path = std::path::Path::new(&dir).join(format!("poseidon_crosscheck_{name}.json"));
             let json = serde_json::to_string_pretty(vectors).unwrap();
             std::fs::write(&path, json + "\n").unwrap();
-            println!("wrote {name} Poseidon cross-check vectors to {}", path.display());
+            println!(
+                "wrote {name} Poseidon cross-check vectors to {}",
+                path.display()
+            );
         }
-        Err(_) => println!("POSEIDON_VECTORS_OUT_DIR not set; {name} vectors generated but not written"),
+        Err(_) => {
+            println!("POSEIDON_VECTORS_OUT_DIR not set; {name} vectors generated but not written")
+        }
     }
 }
 
