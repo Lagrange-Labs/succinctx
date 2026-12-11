@@ -1,5 +1,13 @@
+//! Plonky2 configs whose outer hasher is Poseidon over a pairing-friendly curve's scalar field,
+//! so the Groth16 wrapper circuit can recompute Merkle caps and the circuit digest natively.
+//!
+//! The hasher is generic over [`WrapperField`]; `PoseidonBN128*` and `PoseidonBLS12381*` are
+//! the two instances. Both pack 3 Goldilocks elements per field element and absorb a hash into
+//! the Fiat-Shamir transcript as 7-byte chunks, matching gnark-plonky2-verifier's chips.
+
 use core::fmt;
 use std::error::Error;
+use std::fmt::Debug;
 use std::marker::PhantomData;
 
 use ff::{Field as ff_Field, PrimeField};
@@ -13,8 +21,47 @@ use plonky2::plonk::config::{GenericConfig, GenericHashOut, Hasher};
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::backend::wrapper::bls12_381;
 use crate::backend::wrapper::poseidon_bn128::{permution, GOLDILOCKS_ELEMENTS, RATE};
-use crate::backend::wrapper::utils::{Fr, FrRepr};
+use crate::backend::wrapper::poseidon_optimized::WIDTH;
+use crate::backend::wrapper::utils::Fr;
+
+/// A scalar field the Groth16 wrapper can be compiled over, with its Poseidon permutation.
+///
+/// `Fr` must have a 32-byte little-endian representation: hashes are serialized, packed and
+/// split into transcript chunks byte-wise, exactly like the Go side does.
+pub trait WrapperField:
+    Debug + Copy + Clone + Eq + PartialEq + Send + Sync + Serialize + 'static
+{
+    type Fr: PrimeField;
+    /// Used in (de)serialization error messages.
+    const NAME: &'static str;
+    fn permute(state: &mut [Self::Fr; WIDTH]);
+}
+
+/// The BN254 scalar field (a.k.a. BN128).
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize)]
+pub struct Bn254;
+
+impl WrapperField for Bn254 {
+    type Fr = Fr;
+    const NAME: &'static str = "BN128";
+    fn permute(state: &mut [Fr; WIDTH]) {
+        permution(state);
+    }
+}
+
+/// The BLS12-381 scalar field.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize)]
+pub struct Bls12381;
+
+impl WrapperField for Bls12381 {
+    type Fr = bls12_381::fr::Fr;
+    const NAME: &'static str = "BLS12-381";
+    fn permute(state: &mut [bls12_381::fr::Fr; WIDTH]) {
+        bls12_381::poseidon::permutation(state);
+    }
+}
 
 /// Configuration using Poseidon BN128 over the Goldilocks field.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize)]
@@ -26,32 +73,55 @@ impl GenericConfig<2> for PoseidonBN128GoldilocksConfig {
     type InnerHasher = PoseidonHash;
 }
 
+/// Configuration using Poseidon over the BLS12-381 scalar field, over the Goldilocks field.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize)]
+pub struct PoseidonBLS12381GoldilocksConfig;
+impl GenericConfig<2> for PoseidonBLS12381GoldilocksConfig {
+    type F = GoldilocksField;
+    type FE = QuadraticExtension<Self::F>;
+    type Hasher = PoseidonBLS12381Hash;
+    type InnerHasher = PoseidonHash;
+}
+
+pub type PoseidonBN128HashOut<F> = PoseidonWrapperHashOut<F, Bn254>;
+pub type PoseidonBN128Hash = PoseidonWrapperHash<Bn254>;
+pub type PoseidonBLS12381HashOut<F> = PoseidonWrapperHashOut<F, Bls12381>;
+pub type PoseidonBLS12381Hash = PoseidonWrapperHash<Bls12381>;
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct PoseidonBN128HashOut<F: Field> {
-    pub value: Fr,
-    _phantom: PhantomData<F>,
+pub struct PoseidonWrapperHashOut<F: Field, W: WrapperField> {
+    pub value: W::Fr,
+    _phantom: PhantomData<(F, W)>,
 }
 
-fn hash_out_to_bytes<F: Field>(hash: PoseidonBN128HashOut<F>) -> Vec<u8> {
-    let binding = hash.value.to_repr();
-    let limbs = binding.as_ref();
-    limbs.to_vec()
+impl<F: Field, W: WrapperField> PoseidonWrapperHashOut<F, W> {
+    pub fn new(value: W::Fr) -> Self {
+        Self {
+            value,
+            _phantom: PhantomData,
+        }
+    }
 }
 
-impl<F: RichField> GenericHashOut<F> for PoseidonBN128HashOut<F> {
+/// `W::Fr` from up to 32 little-endian bytes. Panics if the value is not canonical.
+fn fr_from_le_bytes<W: WrapperField>(bytes: &[u8]) -> W::Fr {
+    let mut repr = <W::Fr as PrimeField>::Repr::default();
+    repr.as_mut()[..bytes.len()].copy_from_slice(bytes);
+    Option::from(W::Fr::from_repr(repr)).expect("bytes are not a canonical field element")
+}
+
+fn hash_out_to_bytes<F: Field, W: WrapperField>(hash: PoseidonWrapperHashOut<F, W>) -> Vec<u8> {
+    hash.value.to_repr().as_ref().to_vec()
+}
+
+impl<F: RichField, W: WrapperField> GenericHashOut<F> for PoseidonWrapperHashOut<F, W> {
     fn to_bytes(&self) -> Vec<u8> {
         hash_out_to_bytes(*self)
     }
 
     fn from_bytes(bytes: &[u8]) -> Self {
-        let sized_bytes: [u8; 32] = bytes.try_into().unwrap();
-        let fr_repr = FrRepr(sized_bytes);
-        let fr = Fr::from_repr(fr_repr).unwrap();
-
-        Self {
-            value: fr,
-            _phantom: PhantomData,
-        }
+        assert_eq!(bytes.len(), 32);
+        Self::new(fr_from_le_bytes::<W>(bytes))
     }
 
     fn to_vec(&self) -> Vec<F> {
@@ -68,32 +138,33 @@ impl<F: RichField> GenericHashOut<F> for PoseidonBN128HashOut<F> {
     }
 }
 
-impl<F: RichField> Serialize for PoseidonBN128HashOut<F> {
+impl<F: RichField, W: WrapperField> Serialize for PoseidonWrapperHashOut<F, W> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         // Output the hash as a bigint string.
-        let binding = self.value.to_repr();
-        let limbs = binding.as_ref();
-
-        let big_int = BigUint::from_bytes_le(limbs);
+        let big_int = BigUint::from_bytes_le(self.value.to_repr().as_ref());
         serializer.serialize_str(big_int.to_str_radix(10).as_str())
     }
 }
 
-impl<'de, F: RichField> Deserialize<'de> for PoseidonBN128HashOut<F> {
+impl<'de, F: RichField, W: WrapperField> Deserialize<'de> for PoseidonWrapperHashOut<F, W> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        struct PoseidonBN128HashOutVisitor;
+        struct HashOutVisitor(&'static str);
 
-        impl<'a> Visitor<'a> for PoseidonBN128HashOutVisitor {
+        impl<'a> Visitor<'a> for HashOutVisitor {
             type Value = String;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("a string with integer value within BN128 scalar field")
+                write!(
+                    formatter,
+                    "a string with integer value within {} scalar field",
+                    self.0
+                )
             }
 
             fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
@@ -105,61 +176,36 @@ impl<'de, F: RichField> Deserialize<'de> for PoseidonBN128HashOut<F> {
         }
 
         let deserialized_str = deserializer
-            .deserialize_str(PoseidonBN128HashOutVisitor)
+            .deserialize_str(HashOutVisitor(W::NAME))
             .unwrap();
         let big_int = BigUint::parse_bytes(deserialized_str.as_bytes(), 10).unwrap();
-
-        let mut bytes = big_int.to_bytes_le();
-        for _i in bytes.len()..32 {
-            bytes.push(0);
-        }
-
-        let sized_bytes: [u8; 32] = bytes.try_into().unwrap();
-        let fr_repr = FrRepr(sized_bytes);
-        let fr = Fr::from_repr(fr_repr).unwrap();
-
-        Ok(Self {
-            value: fr,
-            _phantom: PhantomData,
-        })
+        Ok(Self::new(fr_from_le_bytes::<W>(&big_int.to_bytes_le())))
     }
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct PoseidonBN128Hash;
-impl<F: RichField> Hasher<F> for PoseidonBN128Hash {
+pub struct PoseidonWrapperHash<W: WrapperField>(PhantomData<W>);
+
+impl<F: RichField, W: WrapperField> Hasher<F> for PoseidonWrapperHash<W> {
     const HASH_SIZE: usize = 32; // Hash output is 4 limbs of u64
-    type Hash = PoseidonBN128HashOut<F>;
+    type Hash = PoseidonWrapperHashOut<F, W>;
     type Permutation = PoseidonPermutation<F>;
 
     fn hash_no_pad(input: &[F]) -> Self::Hash {
-        let mut state = [Fr::ZERO; 4];
+        let mut state = [W::Fr::ZERO; WIDTH];
 
-        state[0] = Fr::ZERO;
         for rate_chunk in input.chunks(RATE * 3) {
-            for (j, bn128_chunk) in rate_chunk.chunks(3).enumerate() {
-                let mut bytes = bn128_chunk[0].to_canonical_u64().to_le_bytes().to_vec();
-
-                for gl_element in bn128_chunk.iter().skip(1) {
-                    let chunk_bytes = gl_element.to_canonical_u64().to_le_bytes();
-                    bytes.extend_from_slice(&chunk_bytes);
-                }
-
-                for _i in bytes.len()..32 {
-                    bytes.push(0);
-                }
-
-                let sized_bytes: [u8; 32] = bytes.try_into().unwrap();
-                let fr_repr = FrRepr(sized_bytes);
-                state[j + 1] = Fr::from_repr(fr_repr).unwrap();
+            for (j, chunk) in rate_chunk.chunks(3).enumerate() {
+                let bytes: Vec<u8> = chunk
+                    .iter()
+                    .flat_map(|e| e.to_canonical_u64().to_le_bytes())
+                    .collect();
+                state[j + 1] = fr_from_le_bytes::<W>(&bytes);
             }
-            permution(&mut state);
+            W::permute(&mut state);
         }
 
-        PoseidonBN128HashOut {
-            value: state[0],
-            _phantom: PhantomData,
-        }
+        Self::Hash::new(state[0])
     }
 
     fn hash_pad(input: &[F]) -> Self::Hash {
@@ -186,13 +232,9 @@ impl<F: RichField> Hasher<F> for PoseidonBN128Hash {
     }
 
     fn two_to_one(left: Self::Hash, right: Self::Hash) -> Self::Hash {
-        let mut state = [Fr::ZERO, Fr::ZERO, left.value, right.value];
-        permution(&mut state);
-
-        PoseidonBN128HashOut {
-            value: state[0],
-            _phantom: PhantomData,
-        }
+        let mut state = [W::Fr::ZERO, W::Fr::ZERO, left.value, right.value];
+        W::permute(&mut state);
+        Self::Hash::new(state[0])
     }
 }
 
