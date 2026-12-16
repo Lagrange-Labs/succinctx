@@ -299,8 +299,12 @@ impl<L: PlonkParameters<D>, const D: usize> WrappedOutput<L, D> {
 
 #[cfg(test)]
 mod tests {
+    use plonky2::field::goldilocks_field::GoldilocksField;
+
     use super::*;
-    use crate::backend::circuit::{DefaultParameters, Groth16WrapperParameters};
+    use crate::backend::circuit::{
+        DefaultParameters, Groth16Bls12381WrapperParameters, Groth16WrapperParameters,
+    };
     use crate::utils;
 
     #[test]
@@ -359,5 +363,46 @@ mod tests {
 
         let wrapped_proof = wrapped_circuit.prove(&proof).unwrap();
         wrapped_proof.save(path).unwrap();
+    }
+
+    /// Wraps a small inner circuit with `Outer` and, if `WRAPPED_PROOF_OUT_DIR` is set, saves
+    /// the wrapped proof under `<dir>/<name>` in the JSON layout gnark-plonky2-verifier reads.
+    /// `prove` verifies every layer, including the outer proof hashed over `Outer`'s field.
+    fn wrap_small_circuit<Outer: PlonkParameters<2, Field = GoldilocksField>>(name: &str)
+    where
+        Outer::Config: Serialize,
+    {
+        let mut builder = CircuitBuilder::<DefaultParameters, 2>::new();
+        let a = builder.evm_read::<ByteVariable>();
+        let b = builder.evm_read::<ByteVariable>();
+        let c = builder.xor(a, b);
+        builder.evm_write(c);
+        let circuit = builder.build();
+
+        let mut input = circuit.input();
+        input.evm_write::<ByteVariable>(0x5au8);
+        input.evm_write::<ByteVariable>(0xa5u8);
+        let (proof, output) = circuit.prove(&input);
+        circuit.verify(&proof, &input, &output);
+
+        let wrapper = WrappedCircuit::<DefaultParameters, Outer, 2>::build(circuit);
+        let wrapped = wrapper.prove(&proof).unwrap();
+
+        if let Ok(dir) = std::env::var("WRAPPED_PROOF_OUT_DIR") {
+            let path = std::path::Path::new(&dir).join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            wrapped.save(&path).unwrap();
+            println!("saved {name} wrapped proof to {}", path.display());
+        }
+    }
+
+    #[test]
+    fn wrap_bn254() {
+        wrap_small_circuit::<Groth16WrapperParameters>("wrapped_bn254");
+    }
+
+    #[test]
+    fn wrap_bls12_381() {
+        wrap_small_circuit::<Groth16Bls12381WrapperParameters>("wrapped_bls12381");
     }
 }
